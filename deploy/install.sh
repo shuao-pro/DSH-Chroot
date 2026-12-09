@@ -2,7 +2,7 @@
 # install.sh —— DSH Chroot 一键部署入口
 #
 # 这个脚本假定自己被打包在部署目录里，同目录下有：
-#   DSH-Chroot-1.0.4.2.zip                  模块包（KernelSU/Magisk）
+#   DSH-Chroot-<version>.zip                模块包（KernelSU/Magisk），按通配符自动识别
 #   ubuntu-base-24.04.3-base-arm64.tar.gz   Ubuntu 24.04 rootfs
 #   node-24.21.0.tar.gz                     payload：node 层
 #   dsh-0.2.1-rc.4.tar.gz                   payload：dsh 层
@@ -25,13 +25,16 @@ DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 DSH_ROOT=${DSH_ROOT:-/data/local/dsh}
 ROOTFS=${ROOTFS:-/data/local/chroot-distro/ubuntu}
 
-# 必须显式指定 real。service.sh 里写的是 DSH_RUNTIME=${DSH_RUNTIME:-fake}，
-# fake 是留给 tools/test-service.sh 的测试缝：它只起一个占位进程，
-# 既不写 run/dsh.json，也不建容器 /dev —— 随后 diag 会把它误报成 SIG-NOT-ROOTFS。
-# dsh-ctl 只是 exec service.sh，不会替你设这个变量。
+# DSH_RUNTIME：1.0.6.2 起 service.sh 的默认值已是 real，这里仍显式 export 一次，
+# 作为"将来再改默认值"时的保险（fake 只起占位进程，不写 run/dsh.json、不建容器 /dev，
+# diag 会把它误报成 SIG-NOT-ROOTFS —— 那是后果，不是根因）。
 DSH_RUNTIME=${DSH_RUNTIME:-real}
 export DSH_RUNTIME
-MODZIP=$DIR/DSH-Chroot-1.0.4.2.zip
+
+# 模块包不写死版本号：部署目录里只有一个 DSH-Chroot-*.zip，认它就行。
+# 写死的话，每次发版都要改这个脚本 —— 而"改了源码忘了改脚本"正是这类包最常见的坏法。
+MODZIP=$(ls "$DIR"/DSH-Chroot-*.zip 2>/dev/null | head -n 1)
+[ -n "$MODZIP" ] || { printf '错误: 部署目录里找不到 DSH-Chroot-*.zip\n' >&2; exit 10; }
 ROOTFS_TGZ=$DIR/ubuntu-base-24.04.3-base-arm64.tar.gz
 INBOX=$DSH_ROOT/inbox
 

@@ -54,7 +54,8 @@
 
 还没有 Release，所以是**四步**（第 3 步不做，前两步等于白装）：
 
-1. 拿到模块包 `DSH-Chroot-<version>.zip` —— 自己打：`python3 tools/build-module.py`
+1. 拿到模块包 `DSH-Chroot-<version>.zip` —— 目前自己打：`python3 tools/build-module.py`
+   （发版后会挂在 [Releases](../../releases) 的附件里；二进制不进 git，流程见 [docs/release.md](docs/release.md)）
 2. 在 Root 管理器里刷入 → 重启
 3. **投递 payload**：把 `node-24.21.0.tar.gz`、`node.json`、`dsh-0.2.1-rc.4.tar.gz`、`dsh.json`
    这四个文件放进 `/data/local/dsh/inbox/`，然后跑 `dsh-ctl bootstrap --offline`
@@ -96,6 +97,7 @@ dsh-ctl diag        # 0=没发现已知问题 / 1=命中（给错误码 + 自证
 | [docs/versioning.md](docs/versioning.md) | 版本号、`module.prop`、命名分工、semver 闸门 |
 | [docs/module.md](docs/module.md) | 模块包布局（14 条目）、安装流程、为什么壳放在 `bin/` |
 | [docs/payload.md](docs/payload.md) | payload 规范：两层 / 四个文件 / 确定性构建 / 五道校验链 |
+| [docs/release.md](docs/release.md) | **发布规范**：源码在 git、二进制走 Release 附件；tag / 附件名 / `update.json` 三值一致 |
 
 ## 开发
 

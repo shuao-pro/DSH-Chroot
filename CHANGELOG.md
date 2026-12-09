@@ -4,6 +4,10 @@
 
 ## v1.0.4.2（未发布）
 
+- **发布布局：源码在 git，二进制走 Release 附件（2026-12-09）** —— 新增 `.github/workflows/release.yml`：
+  推 tag `v<version>` → 校验真源与 tag 一致 → 打包 + 自测 → 上传 `zip` + `.sha256` 到 Release。
+  `build/` 维持 `.gitignore` 排除（它是可复现派生物，`--check` 负责比对），不再进版本库。
+  流程规范见 [docs/release.md](docs/release.md)；三值（tag / 附件名 / `update.json`）由脚本硬校验，不靠人记
 - **payload 重烘 + 真值同步（2026-10-29）** —— 原来的两层 tarball 已不在盘上，`manifest.layers` 却钉着旧字节
   - 按官方输入重建：Node 24.21.0 官方 arm64 + pnpm 11.28.5 → **63,360,827 B（60.43 MiB）**（记录 60.4 MiB，一致）
   - `npm i -g @deepseek-ai/dsh@0.2.1-rc.4`（616 包，带 `--allow-scripts`）→ **161,212,083 B（153.7 MiB）/ 68,143 条目**

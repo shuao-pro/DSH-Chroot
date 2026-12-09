@@ -90,6 +90,9 @@ python3 tools/build-module.py --selftest  # 20 条断言
 **确定性**：条目按名字排序 · 固定 `mtime`（1980-01-01）· 固定权限 · 不写目录条目 · 不写平台元数据
 → 同样输入永远同一个 sha256。资产名不另立真源，从 `update.json` 的 `zipUrl` 反推。
 
+**产物不进 git**：`build/` 由 `.gitignore` 排除 —— 它是可复现的派生物，`--check` 就是拿它和源码做字节比对。
+刷机与发 Release 时直接从那里取；发布流程（tag / 附件 / `update.json` 三值一致）见 [release.md](./release.md)。
+
 `--selftest` 覆盖：体积上限 · 文件名 · 必需条目 · 可执行位 · 无 `@@{...}` 残留 · 解包后权限 ·
 **安装模拟**（`customize.sh` → `DSH_ROOT`）· 安装后 `status` 能跑 · 闸门识别空层 ·
 `help` 不依赖测试缝 · **拒绝降级** · **两次构建字节相同**。

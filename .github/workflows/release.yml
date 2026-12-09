@@ -1,0 +1,120 @@
+name: release
+
+# 发布通道（ADR-015）：唯一出口是 GitHub Releases，二进制进附件，不进 git。
+# 触发方式二选一：推 tag `v<version>`，或在 Actions 页手动填一个已存在的 tag。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已存在的 tag，形如 v1.0.4.2（必须与 tools/version.env 的真源一致）"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 版本号只有一个来源：version.env + dsh.env + bake-ledger.json。
+      # 这里先生成再 --check，等于确认"仓库里的真源自洽"，而不是靠人记。
+      - name: 解析版本真源
+        id: ver
+        run: |
+          python3 tools/gen-version.py
+          python3 tools/gen-version.py --check
+          version=$(sed -n 's/^version=//p' build/module.prop)
+          [ -n "$version" ] || { echo "::error::读不到 build/module.prop 的 version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "真源 version = $version"
+
+      # 附件名是从 update.json 的 zipUrl 反推的，tag 也是 v<version>。
+      # 三者一旦对不上，Root 管理器的"检查更新"就会指向一个不存在的包 —— 所以这里必须硬失败。
+      - name: tag 必须等于 v<version>
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          want="v${{ steps.ver.outputs.version }}"
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::tag($TAG) 与真源 version($want) 不一致：附件会和 update.json 的 zipUrl 对不上"
+            exit 1
+          fi
+          echo "tag 校验通过：$TAG"
+
+      # 打包 + 安装模拟 + 确定性。Linux runner 上 24 条应全过（Windows 的两条环境性失败不在此列）。
+      - name: 打包并自测
+        run: |
+          python3 tools/build-module.py
+          python3 tools/build-module.py --check
+          python3 tools/build-module.py --selftest
+
+      - name: 生成校验和
+        run: |
+          cd build
+          zip="DSH-Chroot-${{ steps.ver.outputs.version }}.zip"
+          sha256sum "$zip" > "$zip.sha256"
+          cat "$zip.sha256"
+
+      # 附件的说明直接取 CHANGELOG 里对应版本的段落，避免 Release 页与 CHANGELOG 两份说法
+      - name: 从 CHANGELOG 提取本篇 Release 说明
+        run: |
+          version="${{ steps.ver.outputs.version }}"
+          # 从 "## v<version>" 开头取到下一个 "## v" 之前（标题行本身不要，下面重建）
+          awk -v want="## v$version" '
+            index($0, want) == 1 { found = 1; next }
+            found && index($0, "## v") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > body.md
+
+          if [ -s body.md ]; then
+            { echo "## DSH Chroot $version"; echo; cat body.md; } > NOTES.md
+            echo "--- NOTES.md 预览 ---"
+            head -20 NOTES.md
+          else
+            echo "CHANGELOG 里没有 v$version 的段落，改用自动生成的备注"
+          fi
+
+      - name: 创建 Release 并上传附件（zip 不进 git，只在这里出现）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          notes_flag="--generate-notes"
+          if [ -f NOTES.md ]; then notes_flag="--notes-file NOTES.md"; fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在：只补传附件"
+            gh release edit "$TAG" --title "DSH Chroot $VERSION"
+          else
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "DSH Chroot $VERSION" \
+              --draft=false \
+              --latest \
+              $notes_flag
+          fi
+
+          # --clobber：重跑时覆盖同名附件，保证附件与本次构建逐字节一致
+          gh release upload "$TAG" \
+            "build/DSH-Chroot-$VERSION.zip" \
+            "build/DSH-Chroot-$VERSION.zip.sha256" \
+            --clobber
+
+          echo "=== 已上传 ==="
+          gh release view "$TAG" --json tagName,assets \
+            --jq '.assets[] | "\(.name)  \(.size) B"'

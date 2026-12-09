@@ -89,6 +89,7 @@ DSH 换版本、容器运行时换实现、甚至内核被 OTA 覆盖回退 —�
 | 12 | [docs/module.md](./module.md) | **模块包规范**：包内布局 / 安装与开机路径 / 卸载策略 / 构建与自测 |
 | 13 | [docs/errors.md](./errors.md) | **报错与定位**：11 条错误码（分层命名）+ 4 个组合签名；真源 `spec/errors.json`，文档由脚本生成；`dsh-ctl diag` 可按签名直接判读 |
 | 13 | [baseline/manifest.example.json](../baseline/manifest.example.json) · [baseline/module.prop.example](../baseline/module.prop.example) | 闸门 manifest 模板、module.prop 生成结果、模块包钩子模板 |
+| 14 | [docs/release.md](./release.md) | **发布规范**：源码在 git / 二进制走 Release 附件；`build/` 不入库、tag 与附件名与 `update.json` 三值一致 |
 
 ---
 
@@ -236,7 +237,8 @@ DSH-Chroot/                         # 仓库名；模块 id 是 Zodiac-Quill-Sag
 │   ├── versioning.md               # 版本号与 module.prop 规范
 │   ├── payload.md                  # payload 规范（ADR-024 的实现面）
 │   ├── errors.md                   # 报错与定位（SPEC 生成：错误码 / 探针 / 组合签名）
-│   └── module.md                   # 模块包规范（布局 / 安装 / 开机 / 卸载 / 构建）
+│   ├── module.md                   # 模块包规范（布局 / 安装 / 开机 / 卸载 / 构建）
+│   └── release.md                  # 发布规范（源码在 git / 二进制走 Release 附件 / 三值一致）
 ├── spec/
 │   └── gate-vectors.json           # ★ 版本闸门的唯一规格（三份实现都对着它跑）
 ├── lib/

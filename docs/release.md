@@ -37,6 +37,10 @@ gh release upload v<version> dsh-deploy-<version>.zip dsh-deploy-<version>.zip.s
 
 `deploy/install.sh` 本身进 git，改它是正常提交，不需要发版；只有装配出新包才要重传附件。
 
+装配时**安装器取主分支 HEAD 的那一份**（不是 tag 里的旧版）：`dsh-deploy` 包内的 `install.sh`
+比模块包更容易过时，而它又恰好是用户唯一手动执行的文件。`install.sh` 现在按通配符找
+`DSH-Chroot-*.zip`，所以换模块包不需要改脚本 —— 这条就是为了消灭"改了源码忘了改脚本"。
+
 `DSH-Panic-<version>.zip` 是**另一个模块**，只是搭同一班 Release：它有独立的 `module.prop`
 与 `versionCode`，不跟 DSH 的台中序号走（否则"急停改一行"会被迫重烘 214 MiB payload）。
 所以它的包**不参与** tag 校验，靠手工构建并挂到当前最新 Release 上：

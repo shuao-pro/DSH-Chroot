@@ -1,0 +1,19 @@
+# 统一 LF。这条不是风格偏好，是功能要求：
+# Android 的 mksh 会把 CR 当成命令的一部分，模块包里的 customize.sh / service.sh
+# 一旦带 CRLF，真机安装器直接报
+#   sh: .../customize.sh: line 40: syntax error: unexpected newline (expecting ")")
+# 并在刷入阶段失败（2026-12-09 实测）。
+#
+# 另注：本机 core.autocrlf=true 时，即使仓库里存的是 LF，检出到工作区也会变成 CRLF，
+# 而 tools/build-module.py 是按工作区字节打包的 —— 所以光靠仓库内 LF 不够，
+# 必须让检出结果也是 LF。tools/build-module.py 另有 CRLF 硬检查兜底。
+* text=auto eol=lf
+
+# 二进制：不参与行尾转换（git 对含 NUL 的文件通常会自动识别，这里显式写死更稳）
+*.tgz binary
+*.tar.gz binary
+*.gz binary
+*.zip binary
+*.png binary
+*.ico binary
+*.jar binary

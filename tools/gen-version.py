@@ -345,7 +345,9 @@ def main():
 
     os.makedirs(opts["out"], exist_ok=True)
     for path, text in targets:
-        with open(path, "w", encoding="utf-8") as fh:
+        # newline="\n"：Windows 上默认会把 "\n" 写成 CRLF，而 module.prop / manifest.json
+        # 是要进模块包的 —— Android 侧不认 CRLF（见 .gitattributes 的说明）
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         print("写入 " + os.path.relpath(path, ROOT))
     print("version=" + version + "  versionCode=" + env["VERSION_CODE"]

@@ -132,6 +132,12 @@ def build():
         raw = open(src, "rb").read()
         if b"@@{" in raw:
             die(arc + " 里还有未展开的 @@{...} 占位符（入口脚本曾因此真机报 parameter not set）")
+        if b"\r" in raw:
+            die(arc + " 里有 CR 行尾（CRLF）。Android 的 mksh 会把 \\r 当成命令的一部分，"
+                "真机上 customize.sh 会报 'syntax error: unexpected newline' 并导致刷入失败"
+                "（2026-12-09 实测）。仓库侧已由 .gitattributes 强制 LF；"
+                "若本机 core.autocrlf=true 使工作区仍是 CRLF，先执行："
+                "git rm --cached -r . && git reset --hard")
         total += len(raw)
         files.append((arc, raw, mode))
     if total > MAX_BYTES:
@@ -224,6 +230,9 @@ def selftest():
         chk("可执行位 = 755", not bad_modes, ", ".join(bad_modes))
         leftovers = [n for n in sorted(names) if b"@@{" in zf.read(n)]
         chk("没有未展开的 @@{...}", not leftovers, ", ".join(leftovers))
+        # 这条是 2026-12-09 真机刷入失败换来的：CRLF 的 customize.sh 会让 mksh 语法错误
+        crlf = [n for n in sorted(names) if b"\r" in zf.read(n)]
+        chk("包内没有 CRLF 行尾（mksh 不认）", not crlf, ", ".join(crlf))
         prop_line = zf.read("module.prop").decode("utf-8")
         chk("module.prop 带 updateJson", "updateJson=https://" in prop_line)
 

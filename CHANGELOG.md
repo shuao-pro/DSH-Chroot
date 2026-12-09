@@ -4,6 +4,16 @@
 
 ## v1.0.4.2（未发布）
 
+- **修真机刷入失败：模块包内全是 CRLF（2026-12-09）** —— KernelSU 刷入日志实测：
+  `sh: …/customize.sh: line 40: syntax error: unexpected newline (expecting ")")` →
+  `Error: Failed to install module script`，模块装不上
+  - **根因不是脚本逻辑，是行尾**：`core.autocrlf=true` 的机器检出时把 LF 转成 CRLF，
+    而 `tools/build-module.py` 按**工作区字节**打包 → 14 个条目全部 CRLF，Android 的 mksh 不认。
+    CI 跑在 Linux（autocrlf 默认关）所以一直是绿的 —— **这个坑只在 Windows 构建时产生 "有毒的包"**
+  - 修法（三处，缺一不可）：新增 `.gitattributes`（`* text=auto eol=lf`，二进制除外）；
+    `gen-version.py` 写 `module.prop` / `manifest.json` 时 `newline="\n"`；
+    `build-module.py` 打包时遇到 CR 直接 `die`（fail-fast，不做静默转换 —— 静默转换只会掩盖问题源）
+  - `--selftest` 新增断言「包内没有 CRLF 行尾」，自测 24 → **25 条**
 - **发布布局：源码在 git，二进制走 Release 附件（2026-12-09）** —— 新增 `.github/workflows/release.yml`：
   推 tag `v<version>` → 校验真源与 tag 一致 → 打包 + 自测 → 上传 `zip` + `.sha256` 到 Release。
   `build/` 维持 `.gitignore` 排除（它是可复现派生物，`--check` 负责比对），不再进版本库。

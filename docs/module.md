@@ -84,7 +84,7 @@ init → KernelSU/Magisk → /data/adb/modules/<id>/service.sh（钩子）
 python3 tools/gen-version.py              # 先出 build/module.prop + build/manifest.json（发布模式）
 python3 tools/build-module.py             # -> build/DSH-Chroot-<version>.zip
 python3 tools/build-module.py --check     # 字节级漂移检查（CI 用）
-python3 tools/build-module.py --selftest  # 20 条断言
+python3 tools/build-module.py --selftest  # 25 条断言
 ```
 
 **确定性**：条目按名字排序 · 固定 `mtime`（1980-01-01）· 固定权限 · 不写目录条目 · 不写平台元数据

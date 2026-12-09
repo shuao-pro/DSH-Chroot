@@ -2,8 +2,24 @@
 
 版本号与 `module.prop` 的 `version` 一致（[规范](docs/versioning.md)）。`update.json` 的 `changelog` 指向本文件。
 
-## v1.0.4.2（未发布）
+## v1.0.4.2
 
+- **一体化部署包 + 部署入口纳入版本控制（2026-12-09）** —— 新增 `deploy/`：
+  `deploy/install.sh` 是给最终用户的一键入口（模块 → rootfs → 两层 payload → bootstrap → start），
+  此前一直散在仓库外、没有版本控制。它不进模块包（ADR-024 只装引导器），
+  随 Release 附件 `dsh-deploy-<version>.zip` 分发，包内带齐同目录的 rootfs 与两层 payload
+  - **真机启动失败的根因是 `DSH_RUNTIME`**：`service.sh` 里是 `${DSH_RUNTIME:-fake}`，
+    `fake` 是留给 `tools/test-service.sh` 的测试缝 —— 只起占位进程、不写 `run/dsh.json`、
+    不建容器 `/dev`。手动 `dsh-ctl start` 不带这个变量就静默走 fake，
+    随后 `diag` 把缺少 `/dev` 误报成 `SIG-NOT-ROOTFS`（**那是后果，不是根因**）。
+    `install.sh` 现在在文件头强制 `DSH_RUNTIME=real` 并 `export`
+  - **返回码语义**：`do_bootstrap` 在 already-ready 时返回 `10`，`do_start` 在 already-running 时也返回 `10`。
+    原脚本按 `[ $? = 0 ]` 判断，导致**第二次运行必报 `bootstrap 失败 rc=10`**。改用 `case` 分支，
+    把 10 认作"已就绪 / 已在运行"；并在 `start` 前先 `dsh-ctl stop`，避免撞 already-running
+  - **失败即取证**：`start` 失败时直接打印 `log/service.log` 末 20 行与 `log/dsh.log` 末 30 行，
+    不再只提示用户自己去 `tail`（真机调试一趟往返成本很高）
+  - 顺带修掉一个死守卫：`if [ ! -f run/dsh.json ] && [ "$DSH_RUNTIME" != "real" ]`
+    在强制 real 之后永远不成立，等于把守卫关掉；改为只判文件存在，再按 runtime 分支给不同提示
 - **修真机刷入失败：模块包内全是 CRLF（2026-12-09）** —— KernelSU 刷入日志实测：
   `sh: …/customize.sh: line 40: syntax error: unexpected newline (expecting ")")` →
   `Error: Failed to install module script`，模块装不上

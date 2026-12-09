@@ -1,7 +1,6 @@
 {
-  "version": "1.0.4.2",
-  "versionCode": 6,
-  "zipUrl": "https://github.com/SunsetRNE/DSH-Chroot/releases/download/v1.0.4.2/DSH-Chroot-1.0.4.2.zip",
-  "changelog": "https://raw.githubusercontent.com/SunsetRNE/DSH-Chroot/main/CHANGELOG.md"
+  "version": "1.0.7.2",
+  "versionCode": 9,
+  "zipUrl": "https://github.com/shuao-pro/DSH-Chroot/releases/download/v1.0.7.2/DSH-Chroot-1.0.7.2.zip",
+  "changelog": "https://raw.githubusercontent.com/shuao-pro/DSH-Chroot/main/CHANGELOG.md"
 }
-

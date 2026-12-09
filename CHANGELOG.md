@@ -2,6 +2,48 @@
 
 版本号与 `module.prop` 的 `version` 一致（[规范](docs/versioning.md)）。`update.json` 的 `changelog` 指向本文件。
 
+## v1.0.7.2
+
+- **固定 Web 端口**：`dsh web` 不再写死 `--port 0`，改读 `$DSH_ROOT/web-port`（一行纯数字，
+  缺省写入 `41055`）。端口被占用时退回随机端口并在 service.log 注明「cookie 会失效」。
+  原因：launchToken 只在进程内存里、重启即换，而鉴权 cookie 的名字是
+  `dsh-auth-<sha256(authority)>`，authority 含端口。端口随机 => 每次重启 cookie 全废，
+  只能再抓一次 token；端口固定 + 换过一次 cookie => 之后（含重启后）直接开
+  `http://127.0.0.1:<port>/` 即可，无需 token。
+- 启动日志补记固定端口值，便于区分「走固定端口」与「退回随机」。
+- **运维与急停入库**（都是真机排障排出来的，不再只存在于聊天记录里）：
+  - `deploy/` 增 `check.sh` / `login.sh` / `relaunch.sh` / `keepalive.sh`；
+  - `panic/` 收进紧急停止模块源码（独立 `module.prop`，版本 1.1.2）；
+  - `tools/build-panic.py` 确定性打包，版本只认 `panic/module.prop`。
+  - `panic/` 刻意不进 DSH 的版本真源：急停修个 bug 不该逼着重烘 payload。
+
+## v1.0.6.2
+
+- **修 dsh 启动后立刻无声退出（SIGPIPE，2026-12-09 真机实测）** —— 原来用 fifo
+  把 dsh 的 stdout 交给 `rt_reader` 捞启动行、再吸干剩余输出。问题在于读者必须
+  一直活着，而它只是普通后台进程（没有 setsid），`dsh-ctl` 进程组一结束就可能
+  被连带回收；读者一没，dsh 下一次写 stdout 就收到 SIGPIPE。node 不处理 EPIPE，
+  **进程直接退出且不写任何日志**。
+  - 真机现场：`run/dsh.json` 写成了、端口报过，随后 `ps` 里既无 node 也无 sh；
+    `dsh.log` 只有一行 `[dsh-purge-community]` 就戛然而止；`/proc/net/tcp` 里
+    没有对应监听；浏览器报连接被拒
+  - 改为把 stdout 写到普通文件 `run/.boot.out` 再轮询，普通文件的写永远不 EPIPE
+  - 读到启动行后立刻 `rm` 掉该文件，保住 ADR-022「token 不进任何文件」的实质
+  - 删除 `rt_reader` 与 `mkfifo` 逻辑，`stop` 时一并清理残留
+
+## v1.0.5.2
+
+- **修开机自启永远走 `fake`（2026-12-09 真机实测）** —— `service.sh` 的
+  `DSH_RUNTIME=${DSH_RUNTIME:-fake}` 在 KernelSU 开机执行的环境里没有任何变量，
+  于是每次重启都落到 `fake` 分支：`setsid sleep 600`，不写 `run/dsh.json`、
+  不建容器 `/dev`，管理器显示"启动成功"而实际没有任何 Web 服务。
+  真机现象：`/proc/uptime` 1201 秒（重启 20 分钟），`service.log` 只有
+  `started (pid N)` 而没有 `runtime: dsh 就绪`，`ctl.log` 也没有对应记录，
+  浏览器打开旧端口报连接被拒。
+  - 默认值改为 `real`。`fake` 仍是测试缝，`tools/test-*.sh` 全部显式 `export DSH_RUNTIME=fake`，不受影响
+  - 上一版靠 `deploy/install.sh` 强制 `export DSH_RUNTIME=real` 只在安装时有效，重启即失效
+- `update.json` 的 `zipUrl` / `changelog` 指向本 fork 的 Release 与分支
+
 ## v1.0.4.2
 
 - **一体化部署包 + 部署入口纳入版本控制（2026-12-09）** —— 新增 `deploy/`：

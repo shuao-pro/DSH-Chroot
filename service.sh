@@ -45,7 +45,13 @@ PID_FILE="$RUN_DIR/dsh.pid"
 BOOT_FILE="$RUN_DIR/bootstrap.json"
 LOG_FILE="$LOG_DIR/service.log"
 NODE_DIR="$BASE_DIR/node"
-DSH_RUNTIME=${DSH_RUNTIME:-fake}
+# 默认必须是 real。旧值 fake 只对 tools/test-service.sh 有意义（它自己会显式
+# export），但当默认值传播到这个位置时，KernelSU 开机执行 service.sh 的环境里
+# 没有任何变量 —— 于是开机自启永远走 fake 分支（setsid sleep 600），
+# 既不写 run/dsh.json 也不建容器 /dev，看上去"启动成功"实际没有任何服务。
+# 2026-12-09 真机实测：重启后 service.log 只有 "started" 而没有
+# "runtime: dsh 就绪"，端口是上次残留，浏览器报连接被拒。
+DSH_RUNTIME=${DSH_RUNTIME:-real}
 DSH_FAULT=${DSH_FAULT:-}
 
 mkdir -p "$STATE_DIR" "$BASE_DIR" "$INBOX_DIR" "$RUN_DIR" "$LOG_DIR" "$RUN_DIR/tmp" 2>/dev/null || true
@@ -288,17 +294,10 @@ rt_mounts_up() { # $1=rootfs
     return 0
 }
 
-# 启动行搬运工：只把含 http://127.0.0.1: 的那一行写到结果 fifo，然后把剩余输出吸干。
-# 吸干是为了不让 dsh 的下一次写撞 EPIPE；全程不落盘 —— token 不进任何文件（ADR-022）。
-rt_reader() { # $1=数据 fifo $2=结果 fifo
-    exec 3<"$1" || exit 1
-    while IFS= read -r _l <&3; do
-        case $_l in
-            *http://127.0.0.1:*) printf '%s\n' "$_l" >"$2" 2>/dev/null; break ;;
-        esac
-    done
-    cat >/dev/null 2>&1 <&3
-}
+# 已废弃：原先用 rt_reader 从 fifo 里捞启动行并"吸干"剩余输出。
+# 它的致命弱点是读者必须一直活着 —— 读者是普通后台进程，没有 setsid，
+# dsh-ctl 的进程组一结束就可能被连带回收，之后 dsh 写 stdout 直接吃 SIGPIPE。
+# 现在改为把 stdout 写到普通文件再轮询（见 rt_real_start）。
 
 rt_parse_port() { printf '%s' "$1" | sed -n 's#.*127\.0\.0\.1:\([0-9][0-9]*\).*#\1#p' | head -n1; }
 rt_parse_token() { printf '%s' "$1" | sed -n 's#.*[?&]token=\([A-Za-z0-9._~-]*\).*#\1#p' | head -n1; }
@@ -334,28 +333,81 @@ rt_real_start() {
     rm -f "$RUN_DIR/layers-rw" 2>/dev/null || true
     rt_mounts_up "$_r" || { rt_mounts_down; return 1; }
 
-    rm -f "$RUN_DIR/.boot.fifo" "$RUN_DIR/.boot.res" 2>/dev/null || true
-    ( umask 077; mkfifo "$RUN_DIR/.boot.fifo" "$RUN_DIR/.boot.res" ) 2>/dev/null || {
-        log "runtime: mkfifo 失败"; rt_mounts_down; return 1
-    }
+    # 不再用 fifo 传启动行（见下面 rt_real_start 里的说明）。留着删掉旧残留即可。
+    rm -f "$RUN_DIR/.boot.fifo" "$RUN_DIR/.boot.res" "$RUN_DIR/.boot.out" 2>/dev/null || true
 
     _dshlog="$LOG_DIR/dsh.log"
     : >"$_dshlog" 2>/dev/null || true
     chmod 600 "$_dshlog" 2>/dev/null || true
+
+    # stdout 必须落在**普通文件**上，不能用 fifo。
+    #
+    # fifo 需要一个存活的读者。原来的 rt_reader 是普通后台进程，没有 setsid，
+    # dsh-ctl 的进程组一结束就可能被连带回收；读者一没，dsh 下一次写 stdout
+    # 就收到 SIGPIPE。node 不处理 EPIPE，进程直接退出且**不写任何日志**。
+    #
+    # 2026-12-09 真机实测（Redmi K70 Pro / Android 16 / KernelSU LKM）：
+    #   run/dsh.json 写成了、端口报过、随后 ps 里既无 node 也无 sh；
+    #   dsh.log 只有一行 [dsh-purge-community] 就戛然而止；
+    #   /proc/net/tcp 里没有对应监听。这就是 SIGPIPE 的典型现场。
+    #
+    # 普通文件的写永远不会 EPIPE。代价是 token 会短暂落盘，所以一读到就 rm ——
+    # 保住了 ADR-022「token 不进任何文件」的实质（不是永不出现，而是不留存）。
+    # ---- 固定端口（1.0.6.3）----
+    # 为什么必须固定：dsh 的 launchToken 只在进程内存里（randomBytes(32)），重启就换；
+    # 而鉴权 cookie 的名字是 dsh-auth-<sha256(authority)>，authority = 127.0.0.1:端口。
+    # 端口用 --port 0 随机分配 => 每次重启 cookie 全部作废 => 只能再抓一次 token。
+    # 端口固定 + 换过一次 cookie => 之后（含重启后）直接开 http://127.0.0.1:端口/ 即可。
+    # 配置：$DSH_ROOT/web-port（一行纯数字）。不存在就写默认值；被占用则退回随机并记日志。
+    _want_port=0
+    _pf="$DSH_ROOT/web-port"
+    if [ ! -f "$_pf" ]; then
+        ( umask 077; printf '41055\n' >"$_pf" ) 2>/dev/null || true
+    fi
+    if [ -f "$_pf" ]; then
+        _wp=$(head -n1 "$_pf" 2>/dev/null | tr -cd '0-9')
+        case $_wp in
+            ''|*[!0-9]*) : ;;
+            *) if [ "$_wp" -ge 1 ] && [ "$_wp" -le 65535 ]; then _want_port=$_wp; fi ;;
+        esac
+    fi
+    if [ "$_want_port" -ne 0 ]; then
+        _wh=$(printf '%04X' "$_want_port" 2>/dev/null)
+        if grep -qi ":$_wh " /proc/net/tcp 2>/dev/null || grep -qi ":$_wh " /proc/net/tcp6 2>/dev/null; then
+            log "web-port: $_want_port 已被占用，本次退回随机端口（cookie 会失效）"
+            _want_port=0
+        fi
+    fi
+
+    _bootout="$RUN_DIR/.boot.out"
+    ( umask 077; : >"$_bootout" ) 2>/dev/null || true
 
     # pid 由子 shell 自己写（setsid 可能会 fork，$! 不一定等于 dsh 的 pid）
     setsid sh -c 'printf "%s\n" "$$" >"$1"; shift; exec "$@"' sh "$PID_FILE" \
         chroot "$_r" /usr/bin/env -i \
         PATH="$RT_NODE/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
         HOME=/root DSH_HOME="$RT_HOME_IN" TMPDIR=/tmp SHELL=/bin/bash LANG=C.UTF-8 TERM=xterm-256color \
-        "$RT_DSH/bin/dsh" web --port 0 --no-open --host 127.0.0.1 \
-        </dev/null >"$RUN_DIR/.boot.fifo" 2>>"$_dshlog" &
-    # 必须切断继承来的 fd：否则这个后台 reader 会一直占着调用者的 stdout，
-    # 让 `dsh-ctl start | tail` / `$(dsh-ctl start)` 这类用法永远等不到 EOF。
-    # （2026-10-29 实测踩到：命令"卡死"，其实 start 早已返回，是管道没关。）
-    rt_reader "$RUN_DIR/.boot.fifo" "$RUN_DIR/.boot.res" </dev/null >/dev/null 2>&1 &
+        "$RT_DSH/bin/dsh" web --port "$_want_port" --no-open --host 127.0.0.1 \
+        </dev/null >"$_bootout" 2>>"$_dshlog" &
 
-    _line=$(timeout "$RT_READY_TIMEOUT" sh -c 'IFS= read -r l <"$1" && printf "%s" "$l"' sh "$RUN_DIR/.boot.res" 2>/dev/null)
+    # 轮询文件找启动行。不用 `timeout ... read` 卡在 fifo 上：读文件随时可重试，
+    # 也不依赖任何后台读者存活。
+    _line=""
+    _el=0
+    while [ "$_el" -lt "$RT_READY_TIMEOUT" ]; do
+        _line=$(grep 'http://127.0.0.1:' "$_bootout" 2>/dev/null | head -n1)
+        if [ -n "$_line" ]; then
+            rm -f "$_bootout" 2>/dev/null   # token 不留在盘上；fd 已删除，后续写不报错
+            break
+        fi
+        _pa=$(pid_of)
+        if [ -n "$_pa" ] && ! kill -0 "$_pa" 2>/dev/null; then
+            rm -f "$_bootout" 2>/dev/null
+            break
+        fi
+        sleep 1
+        _el=$((_el + 1))
+    done
     if [ -z "$_line" ]; then
         rt_fail "dsh 在 ${RT_READY_TIMEOUT}s 内没报出端口（看 $LOG_DIR/dsh.log）"
         return 1
@@ -377,7 +429,7 @@ rt_real_start() {
     chmod 600 "$_tmp" 2>/dev/null || true
     if ! mv "$_tmp" "$RUN_DIR/dsh.json" 2>/dev/null; then rt_fail "写 run/dsh.json 失败"; return 1; fi
 
-    log "runtime: dsh 就绪 pid=$_pid port=$_port（token 只进 run/dsh.json，不进日志）"
+    log "runtime: dsh 就绪 pid=$_pid port=$_port（token 只进 run/dsh.json，不进日志；固定端口=$_want_port，0 表示随机）"
     return 0
 }
 

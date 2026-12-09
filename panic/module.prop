@@ -1,0 +1,6 @@
+id=dsh-panic
+name=DSH Panic Button
+version=1.1.2
+versionCode=5
+author=shuao-pro
+description=DSH 的紧急停止开关。刷入后不自启，需手动武装（输 y 或点 WebUI）。武装后可用「放一个文件 / TCP 4711 / 点急停按钮」三条通道立即冻结 DSH 与容器，并熔断开机自启。

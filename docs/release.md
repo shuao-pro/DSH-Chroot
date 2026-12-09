@@ -8,10 +8,11 @@
 
 | 位置 | 放什么 | 进 git 吗 |
 |---|---|---|
-| 主分支 | 源码：`tools/` `lib/` `baseline/` `spec/` `vendor/` `docs/` `deploy/` | 是 |
+| 主分支 | 源码：`tools/` `lib/` `baseline/` `spec/` `vendor/` `docs/` `deploy/` `panic/` | 是 |
 | `build/` | 构建产物：`DSH-Chroot-<version>.zip`、`module.prop`、`manifest.json`、`.sha256` | **否**（`.gitignore` 第 3 行） |
 | GitHub Release（tag `v<version>`） | 附件：`DSH-Chroot-<version>.zip` + `.zip.sha256` | 不适用 |
 | 同一个 Release | 附件：`dsh-deploy-<version>.zip` + `.zip.sha256`（约 243 MB 一体化部署包，见下） | 不适用 |
+| 同一个 Release | 附件：`DSH-Panic-<version>.zip`（急停模块，独立版本号，见下） | 不适用 |
 | — | payload（Node 层 + DSH 层，约 214 MiB） | 单独不发，只打进 `dsh-deploy` 包，见 [payload.md](./payload.md) |
 
 ### 两类附件的分工
@@ -22,6 +23,7 @@
 |---|---|---|
 | `DSH-Chroot-<version>.zip` | ~55 KB | 只想刷模块、payload 自己投（按 [payload.md](./payload.md)） |
 | `dsh-deploy-<version>.zip` | ~243 MB | 想一次装到底、全程离线：模块 + rootfs + 两层 payload + 一键 `install.sh` |
+| `DSH-Panic-<version>.zip` | ~23 KB | 要那根"控制台打不开也能拉闸"的绳子（[panic/README.md](../panic/README.md)） |
 
 模块包由 CI 从源码构建（`build-module.py`，可复现）；`dsh-deploy` 包是**装配物**，不是从源码构建的 ——
 它把 CI 刚产出的模块 zip 和三层二进制原样收进去，只是多了一份 `deploy/install.sh` 和 `SHA256SUMS`。
@@ -34,6 +36,18 @@ gh release upload v<version> dsh-deploy-<version>.zip dsh-deploy-<version>.zip.s
 ```
 
 `deploy/install.sh` 本身进 git，改它是正常提交，不需要发版；只有装配出新包才要重传附件。
+
+`DSH-Panic-<version>.zip` 是**另一个模块**，只是搭同一班 Release：它有独立的 `module.prop`
+与 `versionCode`，不跟 DSH 的台中序号走（否则"急停改一行"会被迫重烘 214 MiB payload）。
+所以它的包**不参与** tag 校验，靠手工构建并挂到当前最新 Release 上：
+
+```bash
+python3 tools/build-panic.py            # build/DSH-Panic-<version>.zip，确定性
+python3 tools/build-panic.py --check    # 与磁盘上的包逐字节比对
+gh release upload v<当前最新> build/DSH-Panic-<version>.zip --clobber
+```
+
+版本号只有一处：`panic/module.prop`。急停的行为规范见 [panic/README.md](../panic/README.md)。
 
 
 `build/` 是**可复现的派生物**，不是源码：`tools/build-module.py --check` 就是拿它和当前源码做字节级比对的

@@ -66,6 +66,17 @@ init → KernelSU/Magisk → /data/adb/modules/<id>/service.sh（钩子）
 > 退出码：`30` = payload 缺失/校验失败（缺件）；`60` = 运行时未就绪（容器起不来、或 dsh 没在超时内报出端口）。
 > 分开的理由：`status` 与 UI 要能一眼区分「还没投递」和「投递了但起不来」—— 混成一个码就只能猜。
 
+### 启动行的三个细节（都是真机踩出来的）
+
+1. **`DSH_RUNTIME` 默认 `real`**（1.0.6.2 起）。`fake` 现在只在测试里显式指定 —— 它只起占位进程、
+   不写 `run/dsh.json`，很容易被误当成"起来了"。
+2. **启动行不用 fifo**（1.0.6.2 起）。原来靠一个后台 reader 从 fifo 捞 `dsh web: <url>`，
+   读者一死，node 下一次写 stdout 就收到 SIGPIPE，静默退出且不留堆栈。现在落普通文件
+   （`run/.boot.out`），轮询读到端口行后立刻删掉 —— 保住 ADR-022「token 不落盘」。
+3. **端口来自 `$DSH_ROOT/web-port`**（1.0.7.2 起），一行纯数字，缺省写 `41055`。
+   开机时若该端口已被占用，退回随机端口并在 `log/service.log` 记「cookie 会失效」。
+   为什么必须固定见 [release.md](./release.md) 与 README「免 token 是怎么成立的」。
+
 ## 4. 卸载
 
 | | 现在 | 目标（ADR-017） |

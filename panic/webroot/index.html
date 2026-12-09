@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH 紧急停止</title>
+<style>
+  html,body{margin:0;padding:0;background:#0f1115;color:#e6e9ef}
+  body{padding:16px 14px 30px;font-family:sans-serif;font-size:14px;line-height:1.55}
+  h1{font-size:17px;margin:0 0 4px}
+  .sub{color:#8b93a3;font-size:12px;margin-bottom:14px}
+  .card{background:#171a21;border:1px solid #262b36;border-radius:12px;padding:12px;margin-bottom:12px}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #262b36}
+  .row:last-child{border-bottom:0}
+  .k{color:#8b93a3;font-size:13px}
+  .v{font-weight:700}
+  .ok{color:#3fb950}
+  .bad{color:#e5484d}
+  .warn{color:#d29922}
+  .btns{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+  .btns button{flex:1 1 45%}
+  button{border:1px solid #262b36;background:#1e222b;color:#e6e9ef;border-radius:10px;
+         padding:13px 8px;font-size:14px;font-weight:700;font-family:inherit}
+  button.fire{background:#e5484d;border-color:#e5484d;color:#fff}
+  button.ghost{background:transparent;color:#8b93a3;font-weight:500}
+  button:disabled{opacity:.45}
+  pre{background:#0b0d11;border:1px solid #262b36;border-radius:10px;padding:10px;
+      font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;
+      max-height:340px;overflow:auto;margin:0;color:#c9d1d9}
+  .hint{color:#8b93a3;font-size:12px;margin-top:10px}
+  .probe{color:#5c6577;font-size:11px;margin-top:12px;font-family:monospace;word-break:break-all}
+  .banner{display:none;border:1px solid #d29922;color:#d29922;border-radius:10px;
+          padding:10px;font-size:12.5px;margin-bottom:12px;line-height:1.5}
+  code{background:#0b0d11;padding:1px 5px;border-radius:4px;border:1px solid #262b36}
+</style>
+</head>
+<body>
+
+<h1>DSH 紧急停止</h1>
+<div class="sub">v1.1.2 · 页面已渲染 · 不经过 Web 控制台的拉闸通道</div>
+
+<div class="banner" id="banner"></div>
+
+<div class="card">
+  <div class="row"><span class="k">熔断</span><span class="v" id="s-lock">—</span></div>
+  <div class="row"><span class="k">守护</span><span class="v" id="s-watch">—</span></div>
+  <div class="row"><span class="k">开机自恢复</span><span class="v" id="s-armed">—</span></div>
+  <div class="row"><span class="k">DSH 本体</span><span class="v" id="s-dsh">—</span></div>
+</div>
+
+<div class="btns">
+  <button class="fire" id="b-fire">立即停止</button>
+  <button id="b-arm">武装守护</button>
+  <button id="b-refresh">刷新状态</button>
+  <button id="b-stop">撤防</button>
+  <button class="ghost" id="b-unlock">解除熔断</button>
+  <button class="ghost" id="b-test">演练（只看）</button>
+</div>
+
+<pre id="out">点「刷新状态」看当前情况。</pre>
+
+<p class="hint">
+  武装后三条通道任一条即拉闸：放空文件 <code>/sdcard/DSH-PANIC</code>、
+  <code>nc 手机IP 4711</code>、或上面的「立即停止」。
+  拉闸 = TERM→KILL 全部 DSH 进程 + 卸容器挂载 + 写熔断锁 + 停用 DSH 模块。
+</p>
+
+<div class="probe" id="probe">env: 检测中…</div>
+
+<script>
+(function(){
+  var SCRIPT = '/data/local/dsh/bin/dsh-panic.sh';
+  var out = document.getElementById('out');
+  var banner = document.getElementById('banner');
+  var probe = document.getElementById('probe');
+
+  function show(t){ out.textContent = t; }
+  function notice(m){ banner.style.display = 'block'; banner.textContent = m; }
+
+  // ---- 1. 找到执行接口（KernelSU / APatch 各自的对象名） ----
+  var api = null, name = '';
+  try {
+    if (window.ksu && typeof window.ksu.exec === 'function') { api = window.ksu; name = 'ksu'; }
+    else if (window.ap && typeof window.ap.exec === 'function') { api = window.ap; name = 'ap'; }
+    else if (window.KernelSU && typeof window.KernelSU.exec === 'function') { api = window.KernelSU; name = 'KernelSU'; }
+    else if (window.ksu) { api = window.ksu; name = 'ksu(无exec)'; }
+  } catch (e) {
+    probe.textContent = 'env: 读取 window.ksu 抛错 ' + String(e);
+  }
+
+  var keys = [];
+  try { for (var k in api) { if (keys.length < 20) keys.push(k); } } catch (e2) {}
+  probe.textContent = 'env: ' + (api ? (name + ' ✓') : 'ksu ✗')
+    + ' | 方法: ' + (keys.length ? keys.join(',') : '—')
+    + ' | ua: ' + (navigator.userAgent || '').slice(0, 42);
+
+  var usable = !!(api && typeof api.exec === 'function');
+  if (!usable) {
+    notice('没有检测到 KernelSU 执行接口。在普通浏览器里打开本页属于正常现象；'
+         + '请从 KernelSU 管理器的「打开」进入，或改用终端：'
+         + 'su -c \'/data/local/dsh/panic-ctl\'');
+  }
+
+  // ---- 2. 统一调用：兼容 callback 老签名 / Promise / 纯字符串三种返回 ----
+  function norm(v){
+    if (v && typeof v === 'object') {
+      return { errno: Number(v.errno || 0), stdout: v.stdout || '', stderr: v.stderr || '' };
+    }
+    if (typeof v === 'string') {
+      try {
+        var o = JSON.parse(v);
+        if (o && typeof o === 'object') {
+          return { errno: Number(o.errno || 0), stdout: o.stdout || '', stderr: o.stderr || '' };
+        }
+      } catch (e) {}
+      return { errno: 0, stdout: v, stderr: '' };
+    }
+    return { errno: 0, stdout: '', stderr: '' };
+  }
+
+  function exec(cmd, cb){
+    var fired = false;
+    function fin(r){ if (fired) return; fired = true; cb(r); }
+
+    if (!usable) { fin({ errno: -1, stdout: '', stderr: '没有 ksu.exec' }); return; }
+
+    var p;
+    try {
+      // 三个参数一起传：老版 KSU 用第三个参数回调，新版会忽略多余参数
+      p = api.exec(cmd, { cwd: '/' }, function(errno, stdout, stderr){
+        fin({ errno: Number(errno) || 0, stdout: stdout || '', stderr: stderr || '' });
+      });
+    } catch (e) {
+      fin({ errno: -1, stdout: '', stderr: String(e) });
+      return;
+    }
+
+    if (p && typeof p.then === 'function') {
+      p.then(function(v){ fin(norm(v)); }, function(e){ fin({ errno: -1, stdout: '', stderr: String(e) }); });
+      return;
+    }
+    if (!fired) {
+      // 回调式接口此时还没回调，给它 8 秒；同步接口就直接用返回值
+      if (p === undefined) {
+        setTimeout(function(){ fin({ errno: -1, stdout: '', stderr: '执行接口无响应（8s 超时）' }); }, 8000);
+      } else {
+        fin(norm(p));
+      }
+    }
+  }
+
+  function setState(lock, watch, armed, dsh){
+    var el;
+    el = document.getElementById('s-lock');
+    if (lock) { el.textContent = '已熔断'; el.className = 'v bad'; }
+    else { el.textContent = '正常'; el.className = 'v ok'; }
+
+    el = document.getElementById('s-watch');
+    if (watch > 0) { el.textContent = '运行中 ×' + watch; el.className = 'v ok'; }
+    else { el.textContent = '未运行'; el.className = 'v warn'; }
+
+    el = document.getElementById('s-armed');
+    if (armed) { el.textContent = '已登记'; el.className = 'v ok'; }
+    else { el.textContent = '未登记'; el.className = 'v warn'; }
+
+    el = document.getElementById('s-dsh');
+    if (dsh) { el.textContent = '运行中'; el.className = 'v'; }
+    else { el.textContent = '未运行'; el.className = 'v'; }
+  }
+
+  var refreshing = false;
+  function refresh(){
+    if (refreshing) return;
+    refreshing = true;
+    show('读取中…');
+    var guard = setTimeout(function(){
+      show('状态读取超时。执行接口可能没起来，点「演练」看能不能拿到输出。');
+      refreshing = false;
+    }, 10000);
+
+    exec('sh ' + SCRIPT + ' status', function(r){
+      clearTimeout(guard);
+      refreshing = false;
+      var t = (r.stdout || '') + (r.stderr || '');
+      show(t || '（无输出，errno=' + r.errno + '）');
+      var lock  = /熔断：已触发/.test(t);
+      var watch = (t.match(/运行中\s+pid=/g) || []).length;
+      var armed = /开机自恢复：已登记/.test(t);
+      var dsh   = !/未运行（无 run\/dsh\.json）/.test(t);
+      setState(lock, watch, armed, dsh);
+    });
+  }
+
+  function run(cmd, label){
+    var btns = document.getElementsByTagName('button');
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+    show(label + '…');
+    exec(cmd, function(r){
+      var t = (r.stdout || '') + (r.stderr || '');
+      show(t || (label + '：完成（无输出）'));
+      if (r.errno && t === '') show(label + '失败，errno=' + r.errno);
+      for (var i = 0; i < btns.length; i++) btns[i].disabled = false;
+      setTimeout(refresh, 700);
+    });
+  }
+
+  // ---- 3. 不用 confirm()：WebView 里常常被禁用，改成「再点一次确认」 ----
+  function confirmTwice(btn, msg, action){
+    var timer = null;
+    btn.onclick = function(){
+      if (btn.getAttribute('data-armed') === '1') {
+        btn.setAttribute('data-armed', '0');
+        btn.textContent = btn.getAttribute('data-label');
+        if (timer) clearTimeout(timer);
+        action();
+        return;
+      }
+      btn.setAttribute('data-label', btn.textContent);
+      btn.setAttribute('data-armed', '1');
+      btn.textContent = msg;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function(){
+        btn.setAttribute('data-armed', '0');
+        btn.textContent = btn.getAttribute('data-label');
+      }, 4000);
+    };
+  }
+
+  document.getElementById('b-refresh').onclick = refresh;
+
+  confirmTwice(document.getElementById('b-fire'), '再点一次＝立即拉闸', function(){
+    run('sh ' + SCRIPT + ' fire', '正在拉闸');
+  });
+
+  confirmTwice(document.getElementById('b-arm'), '再点一次＝武装', function(){
+    run('sh ' + SCRIPT + ' -y', '正在武装');
+  });
+
+  confirmTwice(document.getElementById('b-stop'), '再点一次＝撤防', function(){
+    run('sh ' + SCRIPT + ' stop', '正在撤防');
+  });
+
+  confirmTwice(document.getElementById('b-unlock'), '再点一次＝交还 root', function(){
+    run('sh ' + SCRIPT + ' unlock', '正在解除');
+  });
+
+  document.getElementById('b-test').onclick = function(){
+    run('sh ' + SCRIPT + ' test', '演练中');
+  };
+
+  // 刻意**不在加载时自动执行任何命令**。
+  // KernelSU 的 ksu.exec 在部分版本上是同步阻塞的（主线程等 root 服务返回），
+  // 页面一打开就跑 status 会把 UI 线程卡死，表现就是整页空白、连标题都不出来。
+  // 所以这里只更新诊断行，真正的执行一律等用户点按钮。
+  if (usable) {
+    show('页面已加载。点「刷新状态」才会执行命令 —— 本页不会自动跑任何东西。');
+  }
+})();
+</script>
+</body>
+</html>
